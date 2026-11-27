@@ -34,12 +34,23 @@ jobs:
           token: ${{ secrets.SOVRAN_TOKEN }}
           path: sovran
           fetch-depth: 1
+      # Multi-run builds (Nov 27): a big state's work so far (devices, roads, street areas done) is kept between runs
+      # in GitHub's cache, never in the site, and the next run picks up where this one stopped.
+      - name: Get the work from the last run
+        if: steps.check.outputs.todo == 'work'
+        uses: actions/cache/restore@v4
+        with:
+          path: work
+          key: mapwork-${{ github.run_id }}
+          restore-keys: mapwork-
       - name: Build states
         if: steps.check.outputs.todo == 'work'
         working-directory: sovran
         env:
           GH_TOKEN: ${{ github.token }}
+          MAP_WORK: ${{ github.workspace }}/work
         run: |
+          mkdir -p "$MAP_WORK" && touch "$MAP_WORK/.keep"
           git config user.name "map-builder"
           git config user.email "map-builder@users.noreply.github.com"
           export MAP_DEADLINE=$(( ( $(date +%s) + 290*60 ) * 1000 ))   # 65 minutes left to save, publish and add towns before GitHub stops the job at 355
@@ -55,6 +66,12 @@ jobs:
             echo "$out" | grep -q '^MORE: out of time' && break
             echo "$out" | grep -q '^Done:\|^!!' || break
           done
+      - name: Keep the work for the next run
+        if: always() && steps.check.outputs.todo == 'work'
+        uses: actions/cache/save@v4
+        with:
+          path: work
+          key: mapwork-${{ github.run_id }}
       # GitHub's 15-minute schedule skipped most of its runs on Nov 27, so a run that ends with states still waiting
       # (out of time, or a state that failed and was asked for again) starts the next run itself.
       - name: Keep going if states are still waiting
