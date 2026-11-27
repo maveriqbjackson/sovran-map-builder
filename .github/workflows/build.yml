@@ -55,3 +55,12 @@ jobs:
             echo "$out" | grep -q '^MORE: out of time' && break
             echo "$out" | grep -q '^Done:\|^!!' || break
           done
+      # GitHub's 15-minute schedule skipped most of its runs on Nov 27, so a run that ends with states still waiting
+      # (out of time, or a state that failed and was asked for again) starts the next run itself.
+      - name: Keep going if states are still waiting
+        if: always() && steps.check.outputs.todo == 'work'
+        env:
+          SOVRAN_TOKEN: ${{ secrets.SOVRAN_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(node .github/check.mjs)" = "work" ]; then gh api -X POST repos/${{ github.repository }}/actions/workflows/build.yml/dispatches -f ref=main && echo "Started the next run."; fi
