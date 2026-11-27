@@ -1,0 +1,57 @@
+name: Build the map
+# Every 15 minutes: if a state is waiting in Mav's line (Ash HQ → SOVRAN → The map), or a built state is more than
+# 60 days old, build it with the site's own builder and save it to the site. Free here because this repo is public.
+# One secret: SOVRAN_TOKEN (fine-grained, Contents: Read and write on maveriqbjackson/sovran).
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: build-the-map
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Anything to build?
+        id: check
+        env:
+          SOVRAN_TOKEN: ${{ secrets.SOVRAN_TOKEN }}
+        run: echo "todo=$(node .github/check.mjs)" >> "$GITHUB_OUTPUT"
+      - name: Get the site
+        if: steps.check.outputs.todo == 'work'
+        uses: actions/checkout@v5
+        with:
+          repository: maveriqbjackson/sovran
+          token: ${{ secrets.SOVRAN_TOKEN }}
+          path: sovran
+          fetch-depth: 1
+      - name: Build states
+        if: steps.check.outputs.todo == 'work'
+        working-directory: sovran
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "map-builder"
+          git config user.email "map-builder@users.noreply.github.com"
+          export MAP_DEADLINE=$(( ( $(date +%s) + 345*60 ) * 1000 ))
+          for i in $(seq 1 20); do
+            git pull --rebase -q || true
+            node .github/mapbuild.mjs 2>&1 | tee /tmp/state.log
+            out=$(cat /tmp/state.log)
+            git add mapdata cities.json
+            if ! git diff --cached --quiet; then
+              git commit -qm "Map: $(echo "$out" | grep -m1 '^Done:\|^Building\|^!!' | cut -c1-90)"
+              for t in 1 2 3 4 5; do git pull --rebase -q && git push -q && break; sleep 10; done
+            fi
+            echo "$out" | grep -q '^MORE: out of time' && break
+            echo "$out" | grep -q '^Done:\|^!!' || break
+          done
