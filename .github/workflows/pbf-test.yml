@@ -1,0 +1,49 @@
+name: Test a full-state download build
+# Builds one state from Geofabrik's complete OpenStreetMap file and compares it with the live map. The result goes to a
+# preview branch of the site (pbf-test-xx), never to the live map. (Mav, Nov 28: "test it with Colorado".)
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: 'State code'
+        default: 'CO'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Get osmium
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool && osmium --version | head -1
+      - uses: actions/checkout@v5
+        with:
+          repository: maveriqbjackson/sovran
+          token: ${{ secrets.SOVRAN_TOKEN }}
+          path: sovran
+          fetch-depth: 1
+      - name: Build from the full state file
+        env:
+          CODE: ${{ inputs.code }}
+        run: |
+          mkdir -p /tmp/old && cp sovran/mapdata/${CODE}.json sovran/mapdata/${CODE}-* /tmp/old/ 2>/dev/null || true
+          cd sovran
+          export MAP_SOURCE=pbf MAP_ONLY=$CODE MAP_NOPUSH=1 MAP_DEADLINE=$(( ( $(date +%s) + 110*60 ) * 1000 ))
+          node .github/mapbuild.mjs 2>&1 | tee /tmp/build.log
+          cd .. && node .github/compare.mjs $CODE
+      - name: Publish to a preview branch (not the live map)
+        env:
+          CODE: ${{ inputs.code }}
+        working-directory: sovran
+        run: |
+          git config user.name "map-builder"; git config user.email "map-builder@users.noreply.github.com"
+          b="pbf-test-$(echo $CODE | tr A-Z a-z)"
+          git checkout -q -b "$b"
+          git add -A mapdata cities.json pbf-report-$CODE.json
+          git commit -qm "Test: $CODE from the full state download" || true
+          git push -q -f origin "$b"
+          echo "Preview: https://$b.sovran.pages.dev/map.html#$CODE" | tee -a $GITHUB_STEP_SUMMARY
