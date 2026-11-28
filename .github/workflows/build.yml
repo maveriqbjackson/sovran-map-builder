@@ -43,12 +43,17 @@ jobs:
           path: work
           key: mapwork-${{ github.run_id }}
           restore-keys: mapwork-
+      # Full-state downloads (Nov 28, tested on Colorado: 1 minute, 57 more devices than the live copy, same streets).
+      - name: Get osmium
+        if: steps.check.outputs.todo == 'work'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
       - name: Build states
         if: steps.check.outputs.todo == 'work'
         working-directory: sovran
         env:
           GH_TOKEN: ${{ github.token }}
           MAP_WORK: ${{ github.workspace }}/work
+          MAP_SOURCE: pbf
         run: |
           mkdir -p "$MAP_WORK" && touch "$MAP_WORK/.keep"
           git config user.name "map-builder"
